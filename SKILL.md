@@ -18,6 +18,14 @@ ScreenMemo 是一个在 Android 设备本地运行的截屏备忘工具：定时
 
 **永远先试通道 1。** 通道 2 只在无法下发设备命令时使用。
 
+### 设备端下发命令的写法（避坑）
+
+- `nodes(action=invoke, invokeCommand="stepclaw.exec", ...)` 的文档只列了 `ls/stat/find/mkdir/rm/mv/cp/read/write/edit`；真正跑 curl 要用**未写进文档的 `bash` 工具**，且 `command` 必须是 **argv 数组**：
+  `{"tool":"bash","command":["sh","-c","curl ..."]}`（字符串会报 `command must be non-empty array`；直接写 curl 会被 `PLUGIN_REJECTED`）。
+- `nodes` invoke **默认超时 5 秒**：批量拉 80+ 分段别在前台等，用 `nohup` 后台跑 + 轮询日志，或显式传 `invokeTimeoutMs`。
+- Token 云端通常没注入：从 skill 目录下的 `.env`、App 内「设置 → MCP 服务 → 局域网 MCP 服务」页面、或 `openclaw mcp show ScreenMemo` 获取。
+- 隧道状态不能只看 `tunnel-url.txt`（只是最后一次成功值），要**真的发一次请求**判断；隧道 429/失效时通道 1 仍然可用。
+
 ### 参数从哪来
 
 | 参数 | 位置 | 说明 |
@@ -64,6 +72,7 @@ python3 scripts/sm_client.py docs "关键词"
 python3 scripts/sm_client.py segment 5746 --ocr
 python3 scripts/sm_client.py images --segment 5746 --limit 3
 python3 scripts/sm_client.py tools                      # 列出服务端工具
+python3 scripts/sm_collect_app.py --app 小红书 --start <ms> --end <ms> --out out.json   # 按 App 批量捞某时段 OCR
 ```
 
 时间参数一律是**毫秒时间戳**。回答「最近一小时」这类问题时，先取当前时间，往前推对应毫秒数。
@@ -157,3 +166,13 @@ python3 scripts/sm_client.py docs --type weekly "关键词"
 - `python3 scripts/sm_client.py status` 看服务是否 running、端口是否 37621；
 - HTTP 401 = Token 不对（别重试）；200 = 在线；
 - 隧道域名会漂移，现读设备上的 `~/.local/bin/tunnel-url.txt`。
+
+## 八、从截屏恢复丢失文本（实例：11 条输入）
+
+1. 先确定线索所在 App 的包名（如 `com.easy.abroad` 出境易），用 `sm_collect_app.py --app <包名> --start ... --end ...` 分窗捞全时段，按包名过滤能砍掉 80%+ 干扰。
+2. 找**锚点**缩候选：输入框/列表的行首序号 `^(\d{1,2})[.、)]`、标题关键词——序号比猜内容靠谱得多。
+3. **相邻帧交叉比对**补全：屏幕滚动时同一段会在连续几帧重复出现，取覆盖最全的 6–8 帧拼起来，OCR 同音错字按上下文回填。
+4. **按版式位置去噪**：键盘键位、候选词、侧栏标题、模型标签等固定位置/重复字符，肉眼一轮剔掉。
+5. 交代覆盖率与不确定项（哪条没抓到、哪字是猜的）。
+
+> 实测：81 个分段 / 288 张相关截图里 3 分钟还原 11 条输入，靠的就是截屏 OCR 的历史留存。
