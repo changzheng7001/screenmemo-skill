@@ -85,10 +85,11 @@ python3 scripts/sm_client.py tools                      # 列出服务端工具
 
 用户问「我刚才在干什么 / 这一小时做了什么」时：
 
-1. `get_dynamic_context` 拉时间窗（带 `include_ocr=true`）。
+1. `get_dynamic_context` 拉时间窗（带 `include_ocr=true`）。**默认 `limit=20`**：窗口内超过 20 段时会静默截断（只返回最早的 20 段），拉一整天要按时间分窗或显式传 `limit`（最大 100）。
 2. 若返回的分段 `summary` 为空或报错（见下方「已知坑」），改用 `get_segment --ocr` 逐段取 OCR。
 3. 按 `samples[].app_name` 归纳应用序列，按 `capture_time_text` 排出时间线。
 4. 输出时给**时间区间 + 应用 + 具体在做什么**，不要贴原始 OCR 全文。
+5. 要统计「某 App 今天用了几次 / 用了多久」，**不要只数 samples**（那是抽稀帧，约 20 秒一帧），改用 `search_screenshots` 按时间窗拉原始截图（约 5 秒一张），再按 `app_package_name` 过滤统计。
 
 用户问「找一下之前某条内容」时：先 `search_dynamics`，命中不准再 `search_screenshots`（后者搜的是原始 OCR，召回更高但噪声更大）。
 
@@ -100,6 +101,9 @@ python3 scripts/sm_client.py tools                      # 列出服务端工具
 - **隧道域名会漂移**：Cloudflare 免费隧道有 429 限流，设备端会自动回退到 tunnelmole。任何缓存过的域名都可能失效，必须现读 `tunnel-url.txt`。
 - **`text/event-stream` 响应**：部分工具走 SSE 返回，客户端已处理；自己写 curl 时必须加 `Accept: application/json, text/event-stream`，否则拿不到 body。
 - **`Authorization` 缺失会返回纯文本 `Unauthorized`**（不是 JSON），容易被误判为服务不可用。
+- **`get_dynamic_context` 的 `limit` 默认 20**：窗口内分段多于 20 时只返回最早 20 条，容易被误判成「后面的时间没数据」。要么分窗（每 1–2 小时一次）、要么传 `limit`（最大 100）。
+- **samples 是抽稀样本，不是全部截图**：分段内约 20 秒一帧、最多 15 帧；底层原始截图更密（约 5 秒一张）。用 samples 数帧会低估使用次数与时长。
+- **`search_screenshots` 的 `query` 必填**：空字符串或空格会报 `query is required`；它只能按屏幕文字（FTS）搜候选，再自己按 `app_package_name` 过滤，不能直接按 App 列全量截图。
 
 ## 六、隐私边界
 
