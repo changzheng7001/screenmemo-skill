@@ -111,3 +111,49 @@ python3 scripts/sm_client.py tools                      # 列出服务端工具
 - OCR 与截图默认不返回，必须显式 `include_ocr=true` / `get_evidence_images` 才取。
 - 涉及全量遍历（整月、全库导出）时先与用户确认范围，分批进行。
 - 输出给用户时复述「做了什么」，不要搬运屏幕上的私密原文（账号、金额、聊天原句）。
+
+## 七、使用案例
+
+以下命令都假设已 export 好 `SCREENMEMO_MCP_URL` / `SCREENMEMO_MCP_TOKEN`（通道 1 时在设备上跑）。
+
+### 案例 1：「我今天都做了什么」— 一整天时间线
+- 一天可能有 100+ 个分段，而 `get_dynamic_context` 默认 `limit=20`，一次拉全天只会拿到最早 20 条。按 1–2 小时分窗、每窗 `limit=100`：
+```bash
+python3 scripts/sm_client.py context --start <窗起点ms> --end <窗终点ms> --ocr --limit 100
+```
+- 逐段看 `samples[].app_name` 排时间线，相邻同 App 的段并成「时间段 + App + 在做什么（OCR 摘要）」。
+- 窗口里没分段＝当时锁屏/息屏，不是「没有记录」；回复末尾交代覆盖范围（如「记录到 09:26，之后没采到」）。
+- 示例输出：「07:15–07:43 微信；07:53 一本日记 + 豆包；07:58 得到大脑……」。
+
+### 案例 2：「小红书今天打开过几次、用了多久」— 按 App 统计时长
+- samples 是约 20 秒一帧的抽稀，**不能**拿来数次数/时长；要用原始截图（约 5 秒一张）：
+```bash
+python3 scripts/sm_client.py shots "关键词" --start <ms> --end <ms> --limit 100
+```
+- 在结果里按 `app_package_name`（如 `com.xingin.xhs`）过滤，`capture_time_text` 排序：连续的一段算 1 次，首末时差算停留时长。
+- `query` 必填（空串报 `query is required`），且它是按 OCR 文字搜，不保证捞到该 App 每张图 → 多换几个相关关键词（笔记标题词 / 推送词）合并去重。
+- 例：10:12:00–10:12:46 共 10 张 → 打开 1 次，约 46 秒。
+
+### 案例 3：「帮我找一下之前看过的某篇文章 / 关于 XX 的记录」
+```bash
+python3 scripts/sm_client.py search "关键词" --ocr                              # 先查动态摘要
+python3 scripts/sm_client.py shots "关键词" --ocr --start <ms> --end <ms>        # 不准再查原始 OCR（召回高、噪声大）
+python3 scripts/sm_client.py images --segment 5746 --limit 3                    # 要看原图，≤5 张
+```
+
+### 案例 4：「那段时间到底在干什么」— 摘要不可用时的兜底
+- `context` 的 `summary` 是 `AI error: AI base_url is empty` 时，直接看 OCR：
+```bash
+python3 scripts/sm_client.py segment 7581 --ocr
+```
+
+### 案例 5：日报 / 晨间洞察 / 周报 / 笔记
+```bash
+python3 scripts/sm_client.py docs "关键词"
+python3 scripts/sm_client.py docs --type weekly "关键词"
+```
+
+### 案例 6：连不上先体检
+- `python3 scripts/sm_client.py status` 看服务是否 running、端口是否 37621；
+- HTTP 401 = Token 不对（别重试）；200 = 在线；
+- 隧道域名会漂移，现读设备上的 `~/.local/bin/tunnel-url.txt`。
