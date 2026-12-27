@@ -1,45 +1,45 @@
 ---
 name: screenmemo
-description: 读取本机 ScreenMemo（截屏备忘 + OCR）的数据：查看某个时间段内用户在手机上做了什么、按关键词检索历史屏幕内容、调取某条记录的 OCR 文本与取证截图。当用户问「我刚才/这一小时/今天在干什么」「帮我找一下之前看过的某个页面」「ScreenMemo 里关于 XX 的记录」时使用。
+description: Read data recorded by the local ScreenMemo app (screenshot memo + OCR) - see what the user did on the phone during a time range, search past screen content by keyword, and fetch the OCR text or evidence screenshots of a segment. Use it when the user asks "what was I just doing / doing this hour / today", "find that page I saw earlier", or "the ScreenMemo record about XX".
 ---
 
-# ScreenMemo 读取技能
+# ScreenMemo Reader Skill
 
-ScreenMemo 是一个在 Android 设备本地运行的截屏备忘工具：定时截屏 → OCR → 分段落库（SQLite）。本技能通过它自带的**只读 MCP 服务**把「屏幕历史」变成可检索的上下文。
+ScreenMemo is a screenshot-memo tool that runs locally on Android: periodic screenshots -> OCR -> stored in segments (SQLite). This skill turns "screen history" into searchable context through its built-in **read-only MCP service**.
 
-## 一、先决定走哪条通道
+## 1. Pick a channel first
 
-服务端是本机的 `screenmemo-lan-mcp`，只监听设备回环地址，**云端不可直连**。两条通道按顺序尝试：
+The server is the local `screenmemo-lan-mcp`; it listens on the device loopback only, so **the cloud cannot connect directly**. Try the two channels in order:
 
-| 优先级 | 通道 | 做法 | 特点 |
+| Priority | Channel | How | Notes |
 |---|---|---|---|
-| 1（首选） | 设备端直连 | 通过 `stepclaw.exec` 在设备 Linux 环境里执行 `curl http://127.0.0.1:<port>/mcp` | 不依赖任何公网域名，隧道断了也能用 |
-| 2（兜底） | 公网隧道 | 云端直接用 `https://<tunnel-host>/mcp` | 需要隧道在线，域名会漂移 |
+| 1 (preferred) | Device loopback | Run `curl http://127.0.0.1:<port>/mcp` inside the device Linux env via `stepclaw.exec` | No public domain needed; works even when the tunnel is down |
+| 2 (fallback) | Public tunnel | From the cloud use `https://<tunnel-host>/mcp` | Needs a live tunnel; the domain drifts |
 
-**永远先试通道 1。** 通道 2 只在无法下发设备命令时使用。
+**Always try channel 1 first.** Use channel 2 only when device commands cannot be dispatched.
 
-### 设备端下发命令的写法（避坑）
+### Dispatching commands on the device (pitfalls)
 
-- `nodes(action=invoke, invokeCommand="stepclaw.exec", ...)` 的文档只列了 `ls/stat/find/mkdir/rm/mv/cp/read/write/edit`；真正跑 curl 要用**未写进文档的 `bash` 工具**，且 `command` 必须是 **argv 数组**：
-  `{"tool":"bash","command":["sh","-c","curl ..."]}`（字符串会报 `command must be non-empty array`；直接写 curl 会被 `PLUGIN_REJECTED`）。
-- `nodes` invoke **默认超时 5 秒**：批量拉 80+ 分段别在前台等，用 `nohup` 后台跑 + 轮询日志，或显式传 `invokeTimeoutMs`。
-- Token 云端通常没注入：从 skill 目录下的 `.env`、App 内「设置 → MCP 服务 → 局域网 MCP 服务」页面、或 `openclaw mcp show ScreenMemo` 获取。
-- 隧道状态不能只看 `tunnel-url.txt`（只是最后一次成功值），要**真的发一次请求**判断；隧道 429/失效时通道 1 仍然可用。
+- The docs for `nodes(action=invoke, invokeCommand="stepclaw.exec", ...)` only list `ls/stat/find/mkdir/rm/mv/cp/read/write/edit`; to actually run curl you need the **undocumented `bash` tool**, and `command` must be an **argv array**:
+  `{"tool":"bash","command":["sh","-c","curl ..."]}` (a string fails with `command must be non-empty array`; a bare curl gets `PLUGIN_REJECTED`).
+- `nodes` invoke **times out after 5 s by default**: do not wait in the foreground for 80+ segments - run in the background with `nohup` and poll the log, or pass `invokeTimeoutMs` explicitly.
+- The token is usually not injected in the cloud: get it from `.env` in the skill directory, the app's "Settings -> MCP service -> LAN MCP service" page, or `openclaw mcp show ScreenMemo`.
+- Do not judge tunnel health from `tunnel-url.txt` alone (it is only the last successful value) - **actually send a request**; channel 1 still works when the tunnel is 429/down.
 
-### 参数从哪来
+### Where the parameters come from
 
-| 参数 | 位置 | 说明 |
+| Parameter | Location | Notes |
 |---|---|---|
-| `port` | 环境变量 `SCREENMEMO_PORT`，默认 `37621` | 设备端服务端口 |
-| `token` | 环境变量 `SCREENMEMO_MCP_TOKEN` | 服务端 Bearer Token，勿写进仓库 |
-| 隧道域名 | 设备上 `~/.local/bin/tunnel-url.txt` | 隧道每次重连都会变，**禁止使用历史值** |
+| `port` | env `SCREENMEMO_PORT`, default `37621` | device-side service port |
+| `token` | env `SCREENMEMO_MCP_TOKEN` | server Bearer token, never commit it |
+| tunnel host | device `~/.local/bin/tunnel-url.txt` | changes on every reconnect, **never use a stale value** |
 
-> 运行前由使用者通过环境变量注入地址与 Token。
+> The caller injects the address and token via environment variables before running.
 
-## 二、判定服务是否在线
+## 2. Check whether the service is alive
 
 ```
-# 通道 1：在设备上执行
+# channel 1: run on the device
 curl -s -m 5 -o /dev/null -w '%{http_code}' \
   -X POST "http://127.0.0.1:${SCREENMEMO_PORT:-37621}/mcp" \
   -H 'Content-Type: application/json' \
@@ -48,85 +48,85 @@ curl -s -m 5 -o /dev/null -w '%{http_code}' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'
 ```
 
-- `200` → 服务在线，可以继续。
-- `401` → 服务在线但 Token 不对，别重试，直接告诉用户凭证失效。
-- 连不上 / 超时 → ScreenMemo 服务没启动，或端口被改。让用户在 ScreenMemo 里重新开启「局域网 MCP 服务」。
+- `200` -> service is up, continue.
+- `401` -> service is up but the token is wrong; do not retry, tell the user the credential is invalid.
+- No response / timeout -> ScreenMemo is not running or the port changed. Ask the user to re-enable "LAN MCP service" in ScreenMemo.
 
-隧道状态可读设备上的 `~/.local/bin/tunnel-status.txt` 判断（含每次重连的时间与结果）。
+Tunnel health can also be read from `~/.local/bin/tunnel-status.txt` on the device (time and result of each reconnect).
 
-## 三、调用工具
+## 3. Call the tools
 
-`scripts/sm_client.py` 是零依赖客户端（仅标准库），兼容纯 JSON 与 `text/event-stream` 两种响应。
+`scripts/sm_client.py` is a zero-dependency client (stdlib only) that handles both plain JSON and `text/event-stream` responses.
 
 ```bash
-export SCREENMEMO_MCP_URL="http://127.0.0.1:37621/mcp"   # 通道 1（在设备上执行）
-# export SCREENMEMO_MCP_URL="https://<tunnel-host>/mcp"  # 通道 2（在云端执行）
+export SCREENMEMO_MCP_URL="http://127.0.0.1:37621/mcp"   # channel 1 (run on the device)
+# export SCREENMEMO_MCP_URL="https://<tunnel-host>/mcp"  # channel 2 (run from the cloud)
 export SCREENMEMO_MCP_TOKEN="<token>"
 
-python3 scripts/sm_client.py status                    # 服务 + 数据库状态
-python3 scripts/sm_client.py recent --limit 20 --ocr    # 最近动态（带 OCR）
+python3 scripts/sm_client.py status                    # service + database status
+python3 scripts/sm_client.py recent --limit 20 --ocr    # latest segments (with OCR)
 python3 scripts/sm_client.py context --start 1796870000000 --end 1796874000000 --ocr
-python3 scripts/sm_client.py search "论文" --ocr
-python3 scripts/sm_client.py shots "关键词" --ocr
-python3 scripts/sm_client.py docs "关键词"
+python3 scripts/sm_client.py search "thesis" --ocr
+python3 scripts/sm_client.py shots "keyword" --ocr
+python3 scripts/sm_client.py docs "keyword"
 python3 scripts/sm_client.py segment 5746 --ocr
 python3 scripts/sm_client.py images --segment 5746 --limit 3
-python3 scripts/sm_client.py tools                      # 列出服务端工具
-python3 scripts/sm_collect_app.py --app 小红书 --start <ms> --end <ms> --out out.json   # 按 App 批量捞某时段 OCR
+python3 scripts/sm_client.py tools                      # list server tools
+python3 scripts/sm_collect_app.py --app com.xingin.xhs --start <ms> --end <ms> --out out.json   # batch-collect OCR for one app
 ```
 
-时间参数一律是**毫秒时间戳**。回答「最近一小时」这类问题时，先取当前时间，往前推对应毫秒数。
+Time arguments are always **millisecond timestamps**. For "the last hour", take the current time and subtract the corresponding milliseconds.
 
-### 服务端工具一览
+### Server tools
 
-| 工具 | 用途 | 关键参数 |
+| Tool | Purpose | Key args |
 |---|---|---|
-| `screenmemo_status` | 服务与数据库状态 | 无 |
-| `list_recent_dynamics` | 最近的动态分段 | `limit` / `offset` / `include_ocr` |
-| `search_dynamics` | 全文检索摘要、分类、结构化 JSON | `query` / 时间窗 / `include_ocr` |
-| `get_dynamic_context` | 时间窗内的上下文（时间轴总结首选） | `start_time` / `end_time` / `include_ocr` |
-| `get_segment` | 单条分段详情 | `segment_id` / `include_ocr` / `include_images` |
-| `search_docs` | 日报、晨间洞察、周报、收藏、笔记 | `query` / `doc_type` |
-| `search_screenshots` | 截图 OCR 与元数据 | `query` / 时间窗 / `include_ocr` |
-| `get_evidence_images` | 取证截图（**唯一返回图片的工具**） | `segment_id` 或 `image_refs` / `limit` ≤ 5 |
+| `screenmemo_status` | service and database status | none |
+| `list_recent_dynamics` | latest dynamic segments | `limit` / `offset` / `include_ocr` |
+| `search_dynamics` | full-text search over summaries, categories, structured JSON | `query` / time range / `include_ocr` |
+| `get_dynamic_context` | context within a time range (first choice for timeline summaries) | `start_time` / `end_time` / `include_ocr` |
+| `get_segment` | details of one segment | `segment_id` / `include_ocr` / `include_images` |
+| `search_docs` | daily reports, morning insights, weekly reports, favorites, notes | `query` / `doc_type` |
+| `search_screenshots` | screenshot OCR and metadata | `query` / time range / `include_ocr` |
+| `get_evidence_images` | evidence screenshots (**the only tool that returns images**) | `segment_id` or `image_refs` / `limit` <= 5 |
 
-## 四、回答问题的工作流
+## 4. Answering workflow
 
-用户问「我刚才在干什么 / 这一小时做了什么」时：
+When the user asks "what was I just doing / what did I do this hour":
 
-1. `get_dynamic_context` 拉时间窗（带 `include_ocr=true`）。**默认 `limit=20`**：窗口内超过 20 段时会静默截断（只返回最早的 20 段），拉一整天要按时间分窗或显式传 `limit`（最大 100）。
-2. 若返回的分段 `summary` 为空或报错（见下方「已知坑」），改用 `get_segment --ocr` 逐段取 OCR。
-3. 按 `samples[].app_name` 归纳应用序列，按 `capture_time_text` 排出时间线。
-4. 输出时给**时间区间 + 应用 + 具体在做什么**，不要贴原始 OCR 全文。
-5. 要统计「某 App 今天用了几次 / 用了多久」，**不要只数 samples**（那是抽稀帧，约 20 秒一帧），改用 `search_screenshots` 按时间窗拉原始截图（约 5 秒一张），再按 `app_package_name` 过滤统计。
+1. Call `get_dynamic_context` for the time range (with `include_ocr=true`). **`limit` defaults to 20**: if the window has more than 20 segments it silently truncates (returns the earliest 20). For a whole day, split the range into windows or pass `limit` explicitly (max 100).
+2. If the returned `summary` is empty or an error (see "Known pitfalls"), fall back to `get_segment --ocr` per segment.
+3. Order the timeline by `capture_time_text`, grouping app runs from `samples[].app_name`.
+4. Report **time range + app + what was going on**; do not paste raw OCR text.
+5. To count "how many times / how long did the user use app X today", **do not count samples** (they are subsampled, about one per 20 s). Use `search_screenshots` over the time range for raw screenshots (about one per 5 s), then filter by `app_package_name`.
 
-用户问「找一下之前某条内容」时：先 `search_dynamics`，命中不准再 `search_screenshots`（后者搜的是原始 OCR，召回更高但噪声更大）。
+When the user asks "find something I saw earlier": try `search_dynamics` first; if it misses, use `search_screenshots` (it searches raw OCR: better recall, more noise).
 
-## 五、已知坑
+## 5. Known pitfalls
 
-- **`summary` 可能是 `AI error: AI base_url is empty`**：设备端 AI 摘要模型未配置。这不代表没数据——`samples`、OCR、`app_name` 仍然完整。**遇到该错误不要向用户报「没有记录」**，改用 OCR 路径。
-- **`app_packages` 顶层字段常为空**：真实应用信息在 `samples[].app_package_name` / `app_name`。
-- **分段是 5 分钟一块**，块内采样间隔约 20 秒。跨块连续活动需要相邻 `segment_id` 拼接。
-- **隧道域名会漂移**：Cloudflare 免费隧道有 429 限流，设备端会自动回退到 tunnelmole。任何缓存过的域名都可能失效，必须现读 `tunnel-url.txt`。
-- **`text/event-stream` 响应**：部分工具走 SSE 返回，客户端已处理；自己写 curl 时必须加 `Accept: application/json, text/event-stream`，否则拿不到 body。
-- **`Authorization` 缺失会返回纯文本 `Unauthorized`**（不是 JSON），容易被误判为服务不可用。
-- **`get_dynamic_context` 的 `limit` 默认 20**：窗口内分段多于 20 时只返回最早 20 条，容易被误判成「后面的时间没数据」。要么分窗（每 1–2 小时一次）、要么传 `limit`（最大 100）。
-- **samples 是抽稀样本，不是全部截图**：分段内约 20 秒一帧、最多 15 帧；底层原始截图更密（约 5 秒一张）。用 samples 数帧会低估使用次数与时长。
-- **`search_screenshots` 的 `query` 必填**：空字符串或空格会报 `query is required`；它只能按屏幕文字（FTS）搜候选，再自己按 `app_package_name` 过滤，不能直接按 App 列全量截图。
+- **`summary` may be `AI error: AI base_url is empty`**: the device-side AI summary model is not configured. That does not mean there is no data - `samples`, OCR and `app_name` are still complete. **Never tell the user "no records"** because of this; use the OCR path.
+- **`app_packages` (top level) is usually empty**: the real app info is in `samples[].app_package_name` / `app_name`.
+- **Segments are 5-minute blocks** with about one sample per 20 s. Continuous activity across blocks needs adjacent `segment_id`s stitched together.
+- **Tunnel domains drift**: the free Cloudflare tunnel is rate-limited (429) and the device falls back to tunnelmole. Any cached domain may be stale - always read `tunnel-url.txt` fresh.
+- **`text/event-stream` responses**: some tools answer over SSE; the client handles it. In hand-written curl you must add `Accept: application/json, text/event-stream` or you get no body.
+- **Missing `Authorization` returns plain-text `Unauthorized`** (not JSON), easily mistaken for a dead service.
+- **`get_dynamic_context` has `limit` default 20**: windows with more than 20 segments only return the earliest 20, easily mistaken for "no data later". Split the range (every 1-2 hours) or pass `limit` (max 100).
+- **samples are subsampled, not all screenshots**: about one frame per 20 s within a segment, at most 15. Raw screenshots are denser (about one per 5 s). Counting samples will underestimate usage count and duration.
+- **`search_screenshots` requires `query`**: an empty string or a space returns `query is required`. It can only search candidates by on-screen text (FTS); filter by `app_package_name` yourself - it cannot list all screenshots of an app.
 
-## 六、隐私边界
+## 6. Privacy boundaries
 
-- 只读：服务端不提供写入、删除、修改接口。
-- OCR 与截图默认不返回，必须显式 `include_ocr=true` / `get_evidence_images` 才取。
-- 涉及全量遍历（整月、全库导出）时先与用户确认范围，分批进行。
-- 输出给用户时复述「做了什么」，不要搬运屏幕上的私密原文（账号、金额、聊天原句）。
+- Read-only: the server offers no write, delete or modify API.
+- OCR and screenshots are not returned by default; you must explicitly set `include_ocr=true` / call `get_evidence_images`.
+- For full sweeps (a whole month, exporting the whole database), confirm the scope with the user first and work in batches.
+- When answering, paraphrase "what was done"; do not quote private on-screen content verbatim (accounts, amounts, chat lines).
 
-## 七、从截屏恢复丢失文本（实例：11 条输入）
+## 7. Recovering lost text from screenshots (case: 11 lines recovered)
 
-1. 先确定线索所在 App 的包名（如 `com.easy.abroad` 出境易），用 `sm_collect_app.py --app <包名> --start ... --end ...` 分窗捞全时段，按包名过滤能砍掉 80%+ 干扰。
-2. 找**锚点**缩候选：输入框/列表的行首序号 `^(\d{1,2})[.、)]`、标题关键词——序号比猜内容靠谱得多。
-3. **相邻帧交叉比对**补全：屏幕滚动时同一段会在连续几帧重复出现，取覆盖最全的 6–8 帧拼起来，OCR 同音错字按上下文回填。
-4. **按版式位置去噪**：键盘键位、候选词、侧栏标题、模型标签等固定位置/重复字符，肉眼一轮剔掉。
-5. 交代覆盖率与不确定项（哪条没抓到、哪字是猜的）。
+1. Identify the package of the app where the text was lost (e.g. `com.easy.abroad`), then collect the whole time range in windows with `sm_collect_app.py --app <package> --start ... --end ...`; filtering by package cuts 80%+ of the noise.
+2. Find **anchors** to narrow candidates: leading list numbers `^(\d{1,2})[.、)]`, title keywords - numbers are far more reliable than guessing content.
+3. **Cross-compare adjacent frames**: when the screen scrolls, the same text repeats in consecutive frames; stitch the 6-8 most complete frames, and fix OCR homophone errors from context.
+4. **Drop noise by layout position**: keyboard rows, candidate words, sidebar titles, model labels - fixed positions and repeated characters, easy to strip visually.
+5. State coverage and uncertainties (which item was missed, which character was guessed).
 
-> 实测：81 个分段 / 288 张相关截图里 3 分钟还原 11 条输入，靠的就是截屏 OCR 的历史留存。
+> Measured: 11 lines of input recovered in 3 minutes from 81 segments / 288 related screenshots, purely from the retained screenshot OCR.
