@@ -1,3 +1,5 @@
+**语言**: 简体中文 | [English](README.en.md)
+
 # screenmemo-skill
 
 读取 Android 设备上 [ScreenMemo](https://github.com/changzheng7001/ScreenMemo)（截屏备忘 + OCR）历史数据的 Agent 技能包。
@@ -51,6 +53,7 @@ python3 scripts/sm_client.py context --start 1796870000000 --end 1796874000000 -
 .
 ├── SKILL.md              # 技能正文（给 Agent 读）
 ├── README.md
+├── README.en.md          # English
 └── scripts/
     ├── sm_client.py      # 零依赖 MCP 客户端
     └── sm_collect_app.py # 按 App 批量采集某时段 OCR
