@@ -3,6 +3,8 @@ name: screenmemo
 description: Read data recorded by the local ScreenMemo app (screenshot memo + OCR) - see what the user did on the phone during a time range, search past screen content by keyword, and fetch the OCR text or evidence screenshots of a segment. Use it when the user asks "what was I just doing / doing this hour / today", "find that page I saw earlier", or "the ScreenMemo record about XX".
 ---
 
+> 中文版见 [SKILL.zh.md](SKILL.zh.md)
+
 # ScreenMemo Reader Skill
 
 ScreenMemo is a screenshot-memo tool that runs locally on Android: periodic screenshots -> OCR -> stored in segments (SQLite). This skill turns "screen history" into searchable context through its built-in **read-only MCP service**.

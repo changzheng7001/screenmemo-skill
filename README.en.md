@@ -51,7 +51,8 @@ All data stays on the phone, read-only, never uploaded.
 
 ```
 .
-├── SKILL.md              # skill instructions (read by the Agent)
+├── SKILL.md              # skill instructions (English, read by the Agent)
+├── SKILL.zh.md           # Chinese version of the skill instructions
 ├── README.md
 ├── README.en.md
 └── scripts/

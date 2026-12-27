@@ -51,7 +51,8 @@ python3 scripts/sm_client.py context --start 1796870000000 --end 1796874000000 -
 
 ```
 .
-├── SKILL.md              # 技能正文（给 Agent 读）
+├── SKILL.md              # 技能正文（英文，给 Agent 读）
+├── SKILL.zh.md           # 技能正文中文版
 ├── README.md
 ├── README.en.md          # English
 └── scripts/
