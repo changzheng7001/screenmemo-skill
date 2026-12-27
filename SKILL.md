@@ -34,7 +34,7 @@ ScreenMemo 是一个在 Android 设备本地运行的截屏备忘工具：定时
 | `token` | 环境变量 `SCREENMEMO_MCP_TOKEN` | 服务端 Bearer Token，勿写进仓库 |
 | 隧道域名 | 设备上 `~/.local/bin/tunnel-url.txt` | 隧道每次重连都会变，**禁止使用历史值** |
 
-> 仓库内不含任何真实 Token、域名、内网 IP。运行前由使用者通过环境变量注入。
+> 运行前由使用者通过环境变量注入地址与 Token。
 
 ## 二、判定服务是否在线
 
